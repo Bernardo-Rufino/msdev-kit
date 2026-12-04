@@ -44,6 +44,39 @@ The maintainer has explicitly prioritized security over backward compatibility. 
 - Prefer refreshable Azure TokenCredential-based clients over raw static bearer strings; remove legacy token interfaces if needed. Keep service-specific scopes and delegated-only Fabric operations, and do not decode opaque access tokens as trusted identity; Microsoft APIs validate their own access tokens. Test expiry, refresh, tenant selection, incorrect scopes, and rejection of insecure configuration.
 - Harden shared HTTP transport and all authenticated call sites: HTTPS only; validate certificate/hostname; reject insecure verification overrides, enforce appropriate service-origin boundaries and redirect handling (never forward tokens to an unapproved origin), set finite connection/read timeouts, cap retry behavior and redact authorization headers, tokens and sensitive URLs from exceptions/logs. Audit dynamic Graph/SharePoint links and native ODBC/Kusto transports; test with mocks and synthetic inputs. Do not implement custom cryptography.
 
+### Practical authentication examples: local SPN versus federated workloads
+
+Retain explicit local service principal authentication using tenant ID, client ID and client secret when the caller intentionally needs application identity (e.g. local Fabric/Power BI testing). A local computer does not become a trusted OIDC issuer merely by installing this package. Federation is an additional authentication method, not a mandatory replacement for all local SPNs. Keep the existing three-argument constructor if it can be made fail-closed; require all three nonempty values, reject partial configuration, and never silently select interactive auth. Read secrets from an approved secret store or injected environment rather than hard-coding them, keep them out of logs and source control, scope permissions and rotate them.
+
+Existing local usage (retain secure semantics):
+
+```python
+import os
+
+from msdev_kit.auth import Auth
+
+auth = Auth(
+    tenant_id=os.environ['AZURE_TENANT_ID'],
+    client_id=os.environ['AZURE_CLIENT_ID'],
+    client_secret=os.environ['AZURE_CLIENT_SECRET'],
+)
+token = auth.get_token('fabric')
+```
+
+Proposed API (illustrative, not implemented): accept an explicit Azure Identity TokenCredential for clients. For GitHub Actions, first configure the Entra federated credential for the exact immutable GitHub repository/owner subject and approved ref/environment; use azure/login with OIDC and job-level id-token: write. Then use the authenticated Azure CLI identity without a stored client secret:
+
+```python
+from azure.identity import AzureCliCredential
+from msdev_kit.auth import Auth
+
+auth = Auth(credential=AzureCliCredential())
+token = auth.get_token('fabric')
+```
+
+Validate that the CLI session is the intended service principal and tenant, use an explicit tenant where supported, isolate CI runners/CLI state, and test required API scopes. In a local terminal, the same proposed AzureCliCredential route can use an existing interactive az login, but that is a delegated user identity unless the CLI itself was logged in as a service principal. Do not confuse the two or assume identical permissions. An alternative explicit interactive browser flow remains necessary for delegated-only operations; no mandatory SPN secret for user-only authentication. Managed identity and WorkloadIdentityCredential are separate options only in supported hosting/token-file environments. The package must not generate an arbitrary GitHub OIDC assertion itself or silently fall back to another identity.
+
+Microsoft references: https://learn.microsoft.com/en-us/azure/developer/python/sdk/authentication/local-development-service-principal and https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential.
+
 ### P0 — release gate for a public package
 
 - Require a complete non-integration test suite before release, including root-level HTTP tests, not only selected service directories. The current Collaboration workflow runs only tests/fabric, tests/graph and tests/sharepoint on Python 3.13; run the whole suite with a supported Python/OS matrix and install declared test dependencies. Resolve and test the actual minimum supported Python version against dependencies. Keep live integration tests explicitly separate with no consumer or corporate secrets.
