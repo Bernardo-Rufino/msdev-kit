@@ -92,10 +92,10 @@ graph_auth  = Auth(tenant_id="...", client_id="spn-b", client_secret="...")
 
 ### Interactive user auth
 
-For scenarios requiring user context (e.g., RLS-enabled datasets), omit the client-secret arguments to use browser authentication by default:
+For scenarios requiring user context (e.g., RLS-enabled datasets), select browser authentication explicitly (the existing no-argument `Auth()` also remains supported):
 
 ```python
-auth = Auth()
+auth = Auth(tenant_id="your-tenant-id", interactive=True)
 token = auth.get_token('fabric')
 ```
 
@@ -106,13 +106,7 @@ token = auth.get_token_for_user('pbi')     # opens browser for login
 token = auth.get_token_for_user('fabric')
 ```
 
-If the operating system cannot provide encrypted token-cache storage, opt in
-explicitly to an unencrypted cache. This can expose tokens to other users of
-the same machine, so use it only when secure storage is unavailable:
-
-```python
-token = auth.get_token_for_user('fabric', allow_unencrypted_storage=True)
-```
+Persistent token caching requires OS-backed encryption. Plaintext token caching is no longer supported; passing `allow_unencrypted_storage=True` raises `ValueError`. Configure a supported encrypted OS store before using persistent caching.
 
 To reuse one user's interactive session across runs, configure an explicit
 tenant and pass that user's Azure Identity username. The account record and
@@ -128,8 +122,51 @@ The first call opens a browser. Later calls reuse the saved account record and
 encrypted OS token cache when available. If the signed-in username differs from
 `account`, authentication fails rather than caching the wrong identity. The
 account record contains identifying information but no access token and is
-stored in a private directory. Use `allow_unencrypted_storage=True` only when
-you accept the token exposure risk described above.
+stored in a private directory. The legacy plaintext-cache option is rejected.
+
+### Workload identity and migration
+
+Existing complete SPN initialization continues to work locally and in cloud/CI.
+Use environment-injected secrets or a secret manager, not source code. Partial
+credentials now raise an error instead of starting interactive login.
+
+In detected CI/CD or unattended cloud workloads, SPN client-secret use emits
+`ClientSecretDeprecationWarning` (a visible `FutureWarning`). Migrate as soon
+as practical; no removal deadline is set. Detection is best-effort and does
+not inspect arbitrary credential wrappers. Set `execution_context='ci'`
+or `'cloud'` explicitly for an unattended environment not automatically detected.
+Opt into `strict=True` to reject detected or declared unattended client-secret
+use; by default existing valid integrations continue.
+
+For GitHub Actions, configure Entra federation with the immutable numeric
+repository and owner IDs in the exact approved branch/environment subject.
+Grant `id-token: write` only to the login job, use `azure/login` with OIDC,
+then use the Azure CLI credential:
+
+```python
+from azure.identity import AzureCliCredential
+from msdev_kit import Auth
+
+auth = Auth(credential=AzureCliCredential(tenant_id='your-tenant-id'))
+token = auth.get_token('fabric')
+```
+
+On a supported Azure host, use its assigned managed identity:
+
+```python
+from azure.identity import ManagedIdentityCredential
+from msdev_kit import Auth
+
+auth = Auth(credential=ManagedIdentityCredential())
+token = auth.get_token('fabric')
+```
+
+A supported token-file workload can inject `WorkloadIdentityCredential`.
+Grant the selected identity only the API permissions it needs. OIDC does not
+change whether an API requires a delegated user token. For local use, Azure CLI
+may instead represent a signed-in user; confirm its account and tenant.
+See [GitHub OIDC](https://docs.github.com/en/actions/reference/security/oidc)
+and [Azure Identity](https://learn.microsoft.com/en-us/python/api/overview/azure/identity-readme).
 
 ### Credentials
 
