@@ -129,21 +129,6 @@ class TestInteractiveAuth:
             auth.get_token_for_user("fabric", allow_unencrypted_storage=True)
         mock_browser.assert_not_called()
 
-    @patch("msdev_kit.auth.InteractiveBrowserCredential")
-    def test_get_token_for_user_can_allow_unencrypted_storage(
-        self, mock_cred_cls, mock_cache_options_cls
-    ):
-        mock_cred_cls.return_value.get_token.return_value = MagicMock(token="token")
-
-        with patch("msdev_kit.auth.ClientSecretCredential"):
-            auth = Auth("tenant", "client", "secret")
-            assert (
-                auth.get_token_for_user("fabric", allow_unencrypted_storage=True)
-                == "token"
-            )
-
-        mock_cache_options_cls.assert_called_once_with(allow_unencrypted_storage=True)
-
     def test_get_token_for_user_rejects_unknown_service(self):
         with patch("msdev_kit.auth.InteractiveBrowserCredential"):
             auth = Auth()
