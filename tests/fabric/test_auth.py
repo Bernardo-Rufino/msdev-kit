@@ -3,12 +3,13 @@
 import hashlib
 import os
 import stat
+import warnings
 from unittest.mock import MagicMock, patch
 
 import pytest
 from azure.identity import AuthenticationRequiredError
 
-from msdev_kit.auth import Auth
+from msdev_kit.auth import Auth, ClientSecretDeprecationWarning
 
 
 class TestGetToken:
@@ -120,21 +121,13 @@ class TestInteractiveAuth:
             tenant_id="tenant",
         )
 
-    @patch("msdev_kit.auth.TokenCachePersistenceOptions")
     @patch("msdev_kit.auth.InteractiveBrowserCredential")
-    def test_get_token_for_user_can_allow_unencrypted_storage(
-        self, mock_cred_cls, mock_cache_options_cls
-    ):
-        mock_cred_cls.return_value.get_token.return_value = MagicMock(token="token")
-
-        with patch("msdev_kit.auth.ClientSecretCredential"):
-            auth = Auth("tenant", "client", "secret")
-            assert (
-                auth.get_token_for_user("fabric", allow_unencrypted_storage=True)
-                == "token"
-            )
-
-        mock_cache_options_cls.assert_called_once_with(allow_unencrypted_storage=True)
+    def test_get_token_for_user_rejects_unencrypted_storage(self, mock_browser):
+        auth = Auth()
+        mock_browser.reset_mock()
+        with pytest.raises(ValueError, match="Unencrypted token storage"):
+            auth.get_token_for_user("fabric", allow_unencrypted_storage=True)
+        mock_browser.assert_not_called()
 
     def test_get_token_for_user_rejects_unknown_service(self):
         with patch("msdev_kit.auth.InteractiveBrowserCredential"):
@@ -322,3 +315,62 @@ class TestInteractiveAuth:
             with pytest.raises(ValueError, match="account"):
                 auth.get_token_for_user(account=" ")
         assert list(tmp_path.iterdir()) == []
+
+
+class TestExplicitCredentials:
+    def test_injected_credential(self):
+        credential = MagicMock()
+        credential.get_token.return_value.token = "mock-token"
+        auth = Auth(credential=credential)
+        assert auth.get_token("fabric") == "mock-token"
+        credential.get_token.assert_called_once_with("https://api.fabric.microsoft.com/.default")
+
+    @pytest.mark.parametrize("values", [
+        ("tenant", "", ""), ("tenant", "client", ""), ("", "client", "secret"),
+        ("tenant", " ", "secret"),
+    ])
+    @patch("msdev_kit.auth.InteractiveBrowserCredential")
+    def test_partial_spn_rejected_without_interactive_fallback(self, browser, values):
+        with pytest.raises(ValueError, match="SPN authentication requires"):
+            Auth(*values)
+        browser.assert_not_called()
+
+    @patch("msdev_kit.auth.ClientSecretCredential")
+    def test_legacy_spn_local_no_warning(self, spn):
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            Auth("tenant", "client", "secret", execution_context="local")
+        assert not any(isinstance(item.message, ClientSecretDeprecationWarning) for item in captured)
+        spn.assert_called_once()
+
+    @pytest.mark.parametrize("context", ["ci", "cloud"])
+    @patch("msdev_kit.auth.ClientSecretCredential")
+    def test_legacy_spn_warns_without_breaking(self, spn, context):
+        spn.return_value.get_token.return_value.token = "mock-token"
+        with pytest.warns(ClientSecretDeprecationWarning, match="OIDC") as captured:
+            auth = Auth("tenant", "client", "sensitive-test-value", execution_context=context)
+            assert auth.get_token("fabric") == "mock-token"
+            assert auth.get_token("graph") == "mock-token"
+        assert len(captured) == 1
+        assert "sensitive-test-value" not in str(captured[0].message)
+
+    @patch("msdev_kit.auth.ClientSecretCredential")
+    def test_auto_ci_warning(self, spn, monkeypatch):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        with pytest.warns(ClientSecretDeprecationWarning):
+            Auth("tenant", "client", "secret")
+
+    @patch("msdev_kit.auth.ClientSecretCredential")
+    def test_strict_mode_rejects_before_creating_credential(self, spn):
+        with pytest.raises(ValueError, match="deprecated"):
+            Auth("tenant", "client", "secret", execution_context="ci", strict=True)
+        spn.assert_not_called()
+
+    @patch("msdev_kit.auth.InteractiveBrowserCredential")
+    def test_explicit_interactive_tenant(self, browser):
+        Auth(tenant_id="tenant", interactive=True)
+        assert browser.call_args.kwargs["tenant_id"] == "tenant"
+
+    def test_injected_credential_rejects_conflicting_auth_arguments(self):
+        with pytest.raises(ValueError, match="cannot be combined"):
+            Auth(client_id="client", credential=MagicMock())

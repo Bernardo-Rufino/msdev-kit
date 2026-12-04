@@ -38,10 +38,10 @@ scripts list their extra variables in `.env.example`. See
 
 ## Run and validate
 
-Run the same core test directories used by the pull request workflow:
+Run the complete non-integration suite used by the pull request workflow:
 
 ```shell
-pytest tests/fabric/ tests/graph/ tests/sharepoint/ -v --tb=short
+pytest -m "not integration" tests -v --tb=short
 ```
 
 Then compile the package and examples, and build the distribution:
@@ -67,10 +67,13 @@ IDs and call the specific helper only when you intend to change data.
 1. Create a `feature/<name>`, `fix/<name>`, or `docs/<name>` branch.
 2. Keep the change focused and update tests when behavior changes.
 3. Run the validation commands above before opening a pull request.
-4. Release only after the pull request is merged. A main branch change under
-   `msdev_kit/**` or `pyproject.toml` triggers publishing. Documentation-only
-   changes do not create a package version. The workflow selects the next PyPI
-   version, creates the GitHub release, and requires approval for the `pypi`
-   environment.
+4. Release only after the pull request is merged and reviewed. Update the
+   version in `pyproject.toml` and `msdev_kit/__init__.py` explicitly as part of
+   an approved release change. Dispatch `Publish to PyPI` from `main` with
+   that exact version. The workflow re-runs tests and dependency auditing,
+   verifies distribution checksums, and uses the existing PyPI Trusted
+   Publishing environment. Configure and verify required environment approval
+   and branch protection in GitHub before publishing. Merging alone does not
+   publish a package.
 
 Do not commit `.env`, generated workbooks, or local data files.

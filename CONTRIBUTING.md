@@ -38,7 +38,7 @@ documentation-only changes.
 Run the repository checks before opening a pull request:
 
 ```shell
-python -m pytest tests/fabric tests/graph tests/sharepoint -v --tb=short
+python -m pytest -m "not integration" tests -v --tb=short
 python -m compileall -q msdev_kit examples
 python -m build
 ```
@@ -49,12 +49,11 @@ Use the pull request template. Describe the user-visible behavior, validation,
 and any required permissions or migration steps. Link the issue when one exists.
 
 A maintainer reviews the change. Do not merge your own pull request unless you
-have explicit maintainer authorization. Package publication is maintainer-owned
-and is triggered only by qualifying changes merged to `main`.
+have explicit maintainer authorization. Package publication is maintainer-owned and explicitly dispatched from `main`
+after the version and release are approved.
 
 ## Maintainer merge policy
 
 `main` accepts pull requests only. A change needs one code-owner approval, all
 review threads resolved, and passing `build`, `test`, and GitGuardian checks.
-Use squash merge to keep one focused change per pull request. Auto merge stays
-disabled because a qualifying merge can publish a package.
+Use squash merge to keep one focused change per pull request. Auto merge stays disabled. Require the compatibility matrix and dependency audit in addition to existing checks. Publication is a separate maintainer-approved workflow.
