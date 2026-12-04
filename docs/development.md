@@ -38,10 +38,10 @@ scripts list their extra variables in `.env.example`. See
 
 ## Run and validate
 
-Run the same core test directories used by the pull request workflow:
+Run the complete non-integration suite used by the pull request workflow:
 
 ```shell
-pytest tests/fabric/ tests/graph/ tests/sharepoint/ -v --tb=short
+pytest -m "not integration" tests -v --tb=short
 ```
 
 Then compile the package and examples, and build the distribution:
