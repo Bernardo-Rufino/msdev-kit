@@ -38,7 +38,7 @@ documentation-only changes.
 Run the repository checks before opening a pull request:
 
 ```shell
-python -m pytest tests/fabric tests/graph tests/sharepoint -v --tb=short
+python -m pytest -m "not integration" tests -v --tb=short
 python -m compileall -q msdev_kit examples
 python -m build
 ```
