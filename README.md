@@ -34,7 +34,7 @@ pip install git+https://github.com/Bernardo-Rufino/msdev-kit.git
 
 For local development, use the repository instructions in [Development](docs/development.md).
 
-**Requirements:** Python >= 3.10. Service principal authentication requires an
+**Requirements:** Python >= 3.11. Service principal authentication requires an
 Azure app registration, tenant ID, client ID, and client secret. Interactive
 user authentication is also supported for APIs that permit it.
 

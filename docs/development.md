@@ -2,7 +2,7 @@
 
 ## Local setup
 
-Use Python 3.10 or newer. Create an isolated environment, install the package,
+Use Python 3.11 or newer. Create an isolated environment, install the package,
 and install the tools used by the repository checks.
 
 ```shell
