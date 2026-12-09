@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 from .utilities import create_directory
 from concurrent.futures import ThreadPoolExecutor
 from msdev_kit.http import request_with_retry
+from .refresh import AlreadyRunningPolicy, resolve_refresh_conflict
 
 
 class Dataset:
@@ -171,7 +172,9 @@ class Dataset:
         return {"message": "Success", "content": None}
 
     def refresh(
-        self, workspace_id: str, dataset_id: str, notify_option: Optional[str] = None
+        self, workspace_id: str, dataset_id: str, notify_option: Optional[str] = None,
+        *, on_already_running: Optional[AlreadyRunningPolicy] = None,
+        timeout_seconds: float = 3600, polling_interval_seconds: float = 30,
     ) -> Dict:
         """Start a standard refresh.
 
@@ -184,6 +187,16 @@ class Dataset:
             "NoNotification", "MailOnFailure", "MailOnCompletion"
         ):
             raise ValueError("notify_option must be a supported notification option")
+        if on_already_running is not None:
+            reused = resolve_refresh_conflict(
+                lambda: self.get_refresh_history(workspace_id, dataset_id),
+                lambda refresh_id: self.cancel_refresh(workspace_id, dataset_id, refresh_id),
+                id_key='requestId', policy=on_already_running,
+                timeout_seconds=timeout_seconds,
+                polling_interval_seconds=polling_interval_seconds,
+            )
+            if reused is not None:
+                return reused
         url = f"{self.main_url}/groups/{workspace_id}/datasets/{dataset_id}/refreshes"
         request_kwargs = {"headers": self.headers, "timeout": 30}
         if notify_option is not None:
@@ -197,6 +210,16 @@ class Dataset:
             or response.headers.get("Location", "").rstrip("/").rsplit("/", 1)[-1],
             "location": response.headers.get("Location", ""),
         }
+
+    def cancel_refresh(self, workspace_id: str, dataset_id: str, refresh_id: str) -> Dict:
+        """Request cancellation of an identified semantic model refresh."""
+        if not workspace_id or not dataset_id or not refresh_id:
+            raise ValueError('workspace_id, dataset_id and refresh_id are required')
+        url = f'{self.main_url}/groups/{workspace_id}/datasets/{dataset_id}/refreshes/{refresh_id}'
+        response = self._request_with_retry('DELETE', url, headers=self.headers, timeout=30)
+        if response.status_code != 200:
+            raise RuntimeError(f'Cancellation failed: HTTP {response.status_code}')
+        return {'message': 'Cancellation requested', 'request_id': refresh_id}
 
     def get_refresh_history(self, workspace_id: str, dataset_id: str, top: int = 10) -> List[Dict]:
         """Return recent refresh attempts for one semantic model."""

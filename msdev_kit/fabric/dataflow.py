@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict
 from msdev_kit.http import RequestPacer, request_with_retry
 from .utilities import create_directory
 from .workspace import Workspace
+from .refresh import AlreadyRunningPolicy, resolve_refresh_conflict
+from urllib.parse import quote
 
 
 class ComputeEngineSettingsModel(BaseModel):
@@ -74,6 +76,62 @@ class Dataflow:
             **kwargs,
         )
 
+
+    def get_refresh_history(self, workspace_id: str, dataflow_id: str) -> List[Dict]:
+        """Return Power BI Dataflow Gen1 refresh transactions."""
+        if not workspace_id or not dataflow_id:
+            raise ValueError('workspace_id and dataflow_id are required')
+        url = f'{self.main_url}/groups/{workspace_id}/dataflows/{dataflow_id}/transactions'
+        response = self._request_with_retry('GET', url, headers=self.headers, timeout=30)
+        if response.status_code != 200:
+            raise RuntimeError(f'Refresh history failed: HTTP {response.status_code}')
+        return response.json()['value']
+
+    def cancel_refresh(self, workspace_id: str, transaction_id: str) -> Dict:
+        """Request cancellation of an identified Power BI Dataflow Gen1 transaction."""
+        if not workspace_id or not transaction_id:
+            raise ValueError('workspace_id and transaction_id are required')
+        encoded_id = quote(transaction_id, safe='')
+        url = f'{self.main_url}/groups/{workspace_id}/dataflows/transactions/{encoded_id}/cancel'
+        response = self._request_with_retry('POST', url, headers=self.headers, timeout=30)
+        if response.status_code != 200:
+            raise RuntimeError(f'Cancellation failed: HTTP {response.status_code}')
+        result = response.json()
+        if str(result.get('status', '')).lower() not in ('successfullymarked', 'alreadyconcluded'):
+            raise RuntimeError('Dataflow cancellation was not accepted')
+        return result
+
+    def refresh(
+        self, workspace_id: str, dataflow_id: str, notify_option: str = 'NoNotification',
+        *, on_already_running: AlreadyRunningPolicy = 'fail',
+        timeout_seconds: float = 3600, polling_interval_seconds: float = 30,
+    ) -> Dict:
+        """Submit a Gen1 refresh after applying the selected conflict policy.
+
+        Acceptance is not completion. The REST endpoint does not guarantee a
+        transaction ID in its response. Do not treat a request ID as a transaction ID.
+        """
+        if not workspace_id or not dataflow_id:
+            raise ValueError('workspace_id and dataflow_id are required')
+        if notify_option not in ('NoNotification', 'MailOnFailure'):
+            raise ValueError('Unsupported notify_option')
+        reused = resolve_refresh_conflict(
+            lambda: self.get_refresh_history(workspace_id, dataflow_id),
+            lambda transaction_id: self.cancel_refresh(workspace_id, transaction_id),
+            id_key='id', policy=on_already_running,
+            timeout_seconds=timeout_seconds,
+            polling_interval_seconds=polling_interval_seconds,
+        )
+        if reused is not None:
+            return reused
+        url = f'{self.main_url}/groups/{workspace_id}/dataflows/{dataflow_id}/refreshes'
+        response = self._request_with_retry(
+            'POST', url, headers=self.headers, timeout=30,
+            json={'notifyOption': notify_option},
+        )
+        if response.status_code not in (200, 202):
+            raise RuntimeError(f'Refresh request failed: HTTP {response.status_code}')
+        return {'message': 'Accepted', 'request_id': response.headers.get('x-ms-request-id', '')}
 
     def _get_dataflow_pbi_definition(
         self,
